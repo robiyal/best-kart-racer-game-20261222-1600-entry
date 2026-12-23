@@ -32,7 +32,7 @@ document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 // Exponential aerial haze matching the warm horizon glow
-scene.fog = new THREE.FogExp2(0xc48b62, 0.0078);
+scene.fog = new THREE.FogExp2(0xc48b62, 0.0088);   // V2: deeper aerial haze for the vista
 
 const camera = new THREE.PerspectiveCamera(57, W / H, 0.1, 500);
 camera.position.set(11.6, 3.9, 21.5);
@@ -113,10 +113,10 @@ pmrem.dispose();
 
 // --- 3. WARM-VS-COOL THREE-LAYER LIGHTING ---
 // Cool sky bounce vs warm earthy ground bounce for shadow color separation
-scene.add(new THREE.HemisphereLight(0x6e95cc, 0x3c2a1b, 0.78));
+scene.add(new THREE.HemisphereLight(0x354b78, 0x3c2a1b, 0.95));   // V2 cool blue-violet fill
 
 // Aligned directional key light matching visible sun halo
-const sun = new THREE.DirectionalLight(0xffb566, 3.6);
+const sun = new THREE.DirectionalLight(0xff9c5a, 3.6);   // V2 warm sunset key/rim
 sun.position.set(-48, 28, -96);
 sun.target.position.set(0, 0, -25);
 sun.castShadow = !LOWFX && !SOFTWARE_GL;
@@ -133,7 +133,7 @@ scene.add(sun);
 scene.add(sun.target);
 
 // Cool atmospheric fill from opposite side to carve volume in shadowed areas
-const coolFill = new THREE.DirectionalLight(0x7ca6dc, 0.9);
+const coolFill = new THREE.DirectionalLight(0x354b78, 1.15);
 coolFill.position.set(42, 16, 38);
 scene.add(coolFill);
 
@@ -399,7 +399,7 @@ const ground = mesh(
     map: grassTex,
     bumpMap: grassBump,
     bumpScale: 0.14,
-    color: 0x62714a,
+    color: 0x5d6242,   // V2 volcanic dust-olive, less flat green
     roughness: 0.96,
   }),
   0, -0.04, -62
@@ -507,12 +507,12 @@ function mountain(x, z, r, h, tint, cap, lava = false) {
     for (let i = 0; i < 3; i++) {
       const a = 0.7 + i * 0.55;
       const tr = mesh(
-        new THREE.ConeGeometry(0.55, h * 0.34, 7),
+        new THREE.ConeGeometry(0.34, h * 0.36, 7),
         new THREE.MeshStandardMaterial({
-          color: 0xff6a1e,
-          emissive: 0xee4800,
-          emissiveIntensity: 2.0,
-          roughness: 0.4,
+          color: 0xb84a14,
+          emissive: 0xcc3d00,
+          emissiveIntensity: 0.85,   // V2 dull fissure glow, not neon
+          roughness: 0.55,
         }),
         Math.sin(a) * r * 0.3, h * 0.72, Math.cos(a) * r * 0.3, g
       );
@@ -529,14 +529,14 @@ mountain(-74, -94, 44, 27, 0x7e9676, 0xc4d4c6);
 mountain(10, -158, 76, 36, 0x99aab8, 0xe8edf2);
 
 // Soft volumetric ash plume drifting right from crater
-for (let i = 0; i < 24; i++) {
-  const t = i / 23;
+for (let i = 0; i < 32; i++) {
+  const t = i / 31;
   const spr = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: ashTex,
-      color: i < 6 ? 0xf2e6d4 : 0xc4b4a2,
+      color: i < 6 ? 0xe8dcc8 : 0xa89a8c,
       transparent: true,
-      opacity: 0.34 - t * 0.16,
+      opacity: 0.4 - t * 0.2,
       depthWrite: false,
     })
   );
@@ -719,8 +719,9 @@ for (let i = 0; i < 62; i++) {
     for (const side of [-1, 1]) {
       const q = p.clone().addScaledVector(n, side * 7.7);
       for (let k = 0; k < 3; k++) {
-        const tire = mesh(new THREE.TorusGeometry(0.54, 0.25, 10, 20), M(k === 1 ? 0xe5e5e5 : 0x1a1e24, 0.88), q.x, 0.3 + k * 0.48, q.z);
+        const tire = mesh(new THREE.TorusGeometry(0.58, 0.22, 10, 20), M(k === 1 ? 0xd8d4cc : 0x1a1e24, 0.92), q.x, 0.27 + k * 0.42, q.z);
         tire.rotation.x = Math.PI / 2;
+        tire.scale.set(1, 1, 0.72);   // V2 squashed matte rubber, not a plastic donut
       }
     }
   }
@@ -889,27 +890,45 @@ billboard(0.62, 1, '12 KARTS', '3 LAPS · 14 CRATES', '#12263d', '#7dffb0');
 
 // --- 11. TREES, BUSHES, ROCKS (SMOOTH SHADED + ORGANIC) ---
 function tree(x, z, s, pine) {
+  // V2: asymmetric volcanic pine — slim leaning trunk, irregular tiered
+  // branch skirts (jittered flattened cones, offset per tier, flat-shaded
+  // dark greens). No stacked green balls/cones reading as stock assets.
   const g = new THREE.Group();
   g.position.set(x, 0, z);
   g.rotation.y = rnd() * 6.3;
+  g.rotation.z = (rnd() - 0.5) * 0.09;          // wind lean
   scene.add(g);
-  mesh(new THREE.CylinderGeometry(0.15 * s, 0.27 * s, 1.9 * s, 7), M(0x52341a, 0.96), 0, 0.95 * s, 0, g);
-  const greens = [0x143a1d, 0x1b4c26, 0x246030, 0x0f2e16, 0x2a5f28];
-  if (pine) {
-    for (let k = 0; k < 5; k++) {
-      const c = mesh(new THREE.IcosahedronGeometry((1.62 - k * 0.3) * s, 2), M(greens[k % 4], 0.92), (rnd() - 0.5) * 0.4 * s, (2.2 + k * 0.92) * s, (rnd() - 0.5) * 0.4 * s, g);
-      c.scale.set(1.12, 0.55, 1.12);
+  const trunk = mesh(new THREE.CylinderGeometry(0.09 * s, 0.2 * s, 2.6 * s, 6), M(0x4a3018, 0.97), 0, 1.3 * s, 0, g);
+  trunk.rotation.z = (rnd() - 0.5) * 0.14;
+  const greens = [0x12331b, 0x184023, 0x1e4d28, 0x0e2a15, 0x26552a];
+  const tiers = pine ? 7 : 5;
+  for (let k = 0; k < tiers; k++) {
+    const f = k / tiers;
+    const r = (1.75 - f * 1.25) * s * (0.88 + rnd() * 0.3);
+    const geo = new THREE.ConeGeometry(r, 0.62 * s, 9, 1);
+    const pa = geo.attributes.position;
+    for (let v = 0; v < pa.count; v++) {          // irregular skirt edge
+      const vx = pa.getX(v), vz = pa.getZ(v);
+      if (Math.abs(vx) + Math.abs(vz) > 0.01) {
+        const j = 0.82 + rnd() * 0.42;
+        pa.setX(v, vx * j);
+        pa.setZ(v, vz * (0.82 + rnd() * 0.42));
+        pa.setY(v, pa.getY(v) - rnd() * 0.22 * s);   // drooping branch tips
+      }
     }
-  } else {
-    for (let k = 0; k < 11; k++) {
-      const c = mesh(new THREE.IcosahedronGeometry((0.85 + rnd() * 0.75) * s, 2), M(greens[k % 4], 0.9), (rnd() - 0.5) * 2.4 * s, (2.6 + rnd() * 1.7) * s, (rnd() - 0.5) * 2.4 * s, g);
-      c.scale.y = 0.75;
+    geo.computeVertexNormals();
+    const mat = M(greens[(k + (pine ? 0 : 2)) % greens.length], 0.94);
+    mat.flatShading = true;
+    const c = mesh(geo, mat, (rnd() - 0.5) * 0.55 * s, (2.0 + k * 0.78) * s, (rnd() - 0.5) * 0.55 * s, g);
+    c.scale.set(1, 1, 0.74 + rnd() * 0.2);          // elliptical, never a round blob
+    c.rotation.y = rnd() * 6.3;
+    // one bare branch stub poking out per lower tier
+    if (k < 3) {
+      const br = mesh(new THREE.CylinderGeometry(0.03 * s, 0.06 * s, 1.1 * s, 5), M(0x3f2714, 0.98),
+        (rnd() - 0.5) * 1.6 * s, (1.8 + k * 0.78) * s, (rnd() - 0.5) * 1.6 * s, g);
+      br.rotation.z = 0.9 + rnd() * 0.7;
+      br.rotation.y = rnd() * 6.3;
     }
-  }
-  for (let k = 0; k < 4; k++) {
-    const br = mesh(new THREE.CylinderGeometry(0.05 * s, 0.09 * s, 1.5 * s, 5), M(0x3f2714, 0.98), (rnd() - 0.5) * 1.2 * s, 2.1 * s, (rnd() - 0.5) * 1.2 * s, g);
-    br.rotation.z = (rnd() - 0.5) * 1.4;
-    br.rotation.x = (rnd() - 0.5) * 1.4;
   }
 }
 
@@ -926,8 +945,15 @@ for (let i = 0; i < 70; i++) {
   const q = p.clone().addScaledVector(n, (rnd() < 0.5 ? -1 : 1) * (8.6 + rnd() * 17));
   if (q.z > 0) continue;
   if (rnd() < 0.55) {
-    const b = mesh(new THREE.IcosahedronGeometry(0.4 + rnd() * 0.55, 2), M([0x266c35, 0x347d3d, 0x1e5c2c][i % 3], 0.92), q.x, 0.38, q.z);
-    b.scale.y = 0.68;
+    // V2 shrub: three offset flattened skirts, no green ball
+    for (let k = 0; k < 3; k++) {
+      const bmat = M([0x1c4a26, 0x265c30, 0x173d20][(i + k) % 3], 0.94);
+      bmat.flatShading = true;
+      const b = mesh(new THREE.ConeGeometry(0.55 + rnd() * 0.4, 0.55, 8), bmat,
+        q.x + (rnd() - 0.5) * 0.7, 0.3 + k * 0.22, q.z + (rnd() - 0.5) * 0.7);
+      b.scale.set(1, 1, 0.75);
+      b.rotation.y = rnd() * 6.3;
+    }
   } else {
     const r = mesh(
       new THREE.IcosahedronGeometry(0.3 + rnd() * 0.6, 1),
@@ -944,6 +970,53 @@ for (let i = 0; i < 160; i++) {
   const q = p.clone().addScaledVector(n, (rnd() < 0.5 ? -1 : 1) * (7.6 + rnd() * 13));
   if (q.z > 2) continue;
   mesh(new THREE.ConeGeometry(0.13, 0.38 + rnd() * 0.3, 5), M(i % 7 ? 0x457c32 : 0xeac23a, 0.94), q.x, 0.28, q.z).castShadow = false;
+}
+
+// V2 aerial ground detail: 14 basalt clusters along the track edges as one
+// InstancedMesh (flat-shaded dark rock, per-instance tint), so the high
+// vista shot reads as volcanic terrain instead of a flat green-brown floor.
+{
+  const COUNT = 14 * 6;
+  const rockGeo = new THREE.DodecahedronGeometry(0.62, 0);
+  const rockMat = new THREE.MeshStandardMaterial({ map: rockTex, roughness: 0.96, flatShading: true });
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, COUNT);
+  const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), eu = new THREE.Euler();
+  const col = new THREE.Color();
+  let idx = 0;
+  for (let c = 0; c < 14; c++) {
+    const t = 0.04 + c * 0.068, p = curve.getPoint(t), tan = curve.getTangent(t);
+    const n = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
+    const side = c % 2 ? 1 : -1;
+    const base = p.clone().addScaledVector(n, side * (10.5 + rnd() * 7));
+    for (let k = 0; k < 6; k++) {
+      const sc = 0.45 + rnd() * 1.15;
+      eu.set(rnd() * 0.6, rnd() * 6.3, rnd() * 0.6);
+      qt.setFromEuler(eu);
+      m4.compose(
+        new THREE.Vector3(base.x + (rnd() - 0.5) * 3.4, sc * 0.32, base.z + (rnd() - 0.5) * 3.4),
+        qt,
+        new THREE.Vector3(sc, sc * (0.55 + rnd() * 0.4), sc)
+      );
+      rocks.setMatrixAt(idx, m4);
+      col.setHSL(0.07 + rnd() * 0.03, 0.12 + rnd() * 0.14, 0.2 + rnd() * 0.16);
+      rocks.setColorAt(idx, col);
+      idx++;
+    }
+  }
+  rocks.castShadow = true;
+  rocks.receiveShadow = true;
+  scene.add(rocks);
+  // Grey ash-dust patches breaking up the ground plane from above.
+  for (let i = 0; i < 20; i++) {
+    const p = mesh(
+      new THREE.CircleGeometry(2.5 + rnd() * 6, 16),
+      new THREE.MeshStandardMaterial({ color: 0x8a7f70, roughness: 0.98, transparent: true, opacity: 0.34 }),
+      -56 + rnd() * 112, 0.008, -8 - rnd() * 100
+    );
+    p.rotation.x = -Math.PI / 2;
+    p.scale.y = 0.4 + rnd() * 0.45;
+    p.castShadow = false;
+  }
 }
 
 const flagCols = [0xc83226, 0xeec236, 0x1a88c8, 0x26a862, 0xe06da0];
@@ -979,9 +1052,9 @@ for (const [tt, count, spread] of [
       new THREE.MeshStandardMaterial({
         map: crateTex,
         emissive: 0x7a2be0,
-        emissiveIntensity: 1.05,
-        roughness: 0.28,
-        metalness: 0.15,
+        emissiveIntensity: 0.58,   // V2 -45%: item reads, hero keeps focus
+        roughness: 0.45,
+        metalness: 0.1,
       }),
       q.x, 1.08, q.z
     );
@@ -992,18 +1065,18 @@ for (const [tt, count, spread] of [
       new THREE.SpriteMaterial({
         map: crateHaloTex,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.3,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     halo.position.set(q.x, 1.08, q.z);
-    halo.scale.setScalar(3.4);
+    halo.scale.setScalar(2.9);
     scene.add(halo);
 
     const ring = mesh(
       new THREE.TorusGeometry(0.78, 0.07, 8, 22),
-      new THREE.MeshBasicMaterial({ color: 0xd9b3ff, transparent: true, opacity: 0.52, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0xd9b3ff, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }),
       q.x, 0.16, q.z
     );
     ring.rotation.x = Math.PI / 2;
@@ -1262,7 +1335,7 @@ function kart(body, accent, helmet, num, lookBack = false) {
     color: 0x16191e,
     bumpMap: treadBump,
     bumpScale: 0.032,
-    roughness: 0.84,
+    roughness: 0.9,
     metalness: 0.05,
   });
 
@@ -1602,7 +1675,8 @@ for (const [x, z] of [
   [-6.5, 12],
 ]) {
   for (let k = 0; k < 3; k++) {
-    mesh(new THREE.TorusGeometry(0.62, 0.3, 10, 22), M(k === 1 ? 0xc83226 : 0x1a1e24, 0.9), x, 0.34 + k * 0.56, z).rotation.x = Math.PI / 2;
+    const stackTire = mesh(new THREE.TorusGeometry(0.66, 0.26, 10, 22), M(k === 1 ? 0xc83226 : 0x1a1e24, 0.92), x, 0.3 + k * 0.48, z);
+    stackTire.rotation.x = Math.PI / 2; stackTire.scale.set(1, 1, 0.72);
   }
 }
 
