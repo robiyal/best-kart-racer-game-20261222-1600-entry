@@ -1,8 +1,11 @@
 // VOLCANO GP — live kart racing on the volcanic sunset circuit.
-// Twelve karts, three laps, fourteen item crates, three items. Every HUD number is
-// computed from race state each frame: lap, position, gaps, speed, drift score,
-// ash-zone grip and the minimap dots all come from the simulation below.
-import { THREE, renderer, scene, camera, curve, kart, crates, stagedKarts, COVER_CAM, sun, SOFTWARE_GL, FRAME_MODE } from './scene.js';
+// Twelve karts, three laps, fourteen item crates, three items, three drift tiers.
+// Hold SHIFT while steering at speed to drift: the kart slides sideways, wheel
+// sparks climb blue -> orange -> gold, and releasing fires a mini-turbo sized by
+// the tier reached. Every HUD number is computed from race state each frame: lap,
+// position, gaps, speed, drift score/tier, ash-zone grip and the minimap dots all
+// come from the simulation below.
+import { THREE, renderer, scene, camera, curve, kart, crates, stagedKarts, placeKart, COVER_CAM, sun, SOFTWARE_GL, FRAME_MODE } from './scene.js';
 
 const params = new URLSearchParams(location.search);
 const FRAME = params.get('frame') || params.get('shot');
@@ -61,6 +64,85 @@ flame.position.set(0, 0.62, 2.9);
 flame.visible = false;
 player.mesh.add(flame);
 
+// Drift wheel sparks: one Points cloud at the rear wheels, recoloured per tier
+// (tier 1 blue, tier 2 orange, tier 3 gold). Positions jitter each frame while
+// drifting so the slide reads as grinding metal, not a static decal.
+const SPARK_N = 90;
+const sparkPos = new Float32Array(SPARK_N * 3);
+const sparkGeo = new THREE.BufferGeometry();
+sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+const sparkMat = new THREE.PointsMaterial({
+  color: 0x4dc3ff, size: 0.34, transparent: true, opacity: 0.95,
+  blending: THREE.AdditiveBlending, depthWrite: false,
+});
+const sparks = new THREE.Points(sparkGeo, sparkMat);
+sparks.visible = false;
+sparks.frustumCulled = false;
+player.mesh.add(sparks);
+const TIER_COLORS = [0x9adfff, 0x4dc3ff, 0xff8a1e, 0xffd23e];
+const TIER_BOOST = [0, 0.7, 1.3, 2.0];       // mini-turbo seconds per tier
+function scatterSparks(dir) {
+  for (let i = 0; i < SPARK_N; i++) {
+    const side = i % 2 ? 0.85 : -0.85;        // rear wheel pair, kart-local
+    sparkPos[i * 3] = side + (Math.random() - 0.5) * 0.9 - dir * Math.random() * 0.7;
+    sparkPos[i * 3 + 1] = 0.12 + Math.random() * 0.55;
+    sparkPos[i * 3 + 2] = 1.55 + Math.random() * 1.9;   // streaming behind
+  }
+  sparkGeo.attributes.position.needsUpdate = true;
+}
+
+// Winner's trophy + confetti, built once and shown on a P1 finish (live and
+// staged win frame). Gold cup on a plinth, big enough to read at thumbnail size.
+const trophy = new THREE.Group();
+{
+  const gold = new THREE.MeshStandardMaterial({ color: 0xf2b821, roughness: 0.28, metalness: 0.85 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x2a1c10, roughness: 0.6 });
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.42, 1.25, 20), gold);
+  cup.position.y = 2.15; trophy.add(cup);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.11, 10, 24), gold);
+  rim.rotation.x = Math.PI / 2; rim.position.y = 2.78; trophy.add(rim);
+  for (const s of [-1, 1]) {
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.1, 10, 20, Math.PI), gold);
+    handle.position.set(s * 1.0, 2.25, 0);
+    handle.rotation.z = s * Math.PI / 2;
+    trophy.add(handle);
+  }
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, 0.8, 12), gold);
+  stem.position.y = 1.15; trophy.add(stem);
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.0, 0.75, 8), dark);
+  plinth.position.y = 0.38; trophy.add(plinth);
+  const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.34), gold);
+  star.position.y = 3.35; trophy.add(star);
+}
+trophy.visible = false;
+scene.add(trophy);
+
+// Confetti burst over the finish: deterministic scatter, vertex colours.
+const CONF_N = 420;
+const confPos = new Float32Array(CONF_N * 3);
+const confCol = new Float32Array(CONF_N * 3);
+{
+  let seed = 4242;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const palette = [[1, 0.82, 0.25], [1, 0.35, 0.3], [0.3, 0.75, 1], [0.45, 1, 0.6], [1, 0.55, 0.85], [1, 1, 1]];
+  for (let i = 0; i < CONF_N; i++) {
+    confPos[i * 3] = (rnd() - 0.5) * 26;
+    confPos[i * 3 + 1] = 0.6 + rnd() * 11;
+    confPos[i * 3 + 2] = (rnd() - 0.5) * 26;
+    const c = palette[i % palette.length];
+    confCol.set(c, i * 3);
+  }
+}
+const confGeo = new THREE.BufferGeometry();
+confGeo.setAttribute('position', new THREE.BufferAttribute(confPos, 3));
+confGeo.setAttribute('color', new THREE.BufferAttribute(confCol, 3));
+const confetti = new THREE.Points(confGeo, new THREE.PointsMaterial({
+  size: 0.42, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false,
+}));
+confetti.visible = false;
+confetti.frustumCulled = false;
+scene.add(confetti);
+
 // ---------- race state ----------
 const state = {
   mode: 'title',        // title | countdown | racing | finished
@@ -69,6 +151,7 @@ const state = {
   item: null,           // held item name or null
   boostUntil: 0,
   driftScore: 0,
+  drifting: false, driftDir: 0, driftTime: 0, driftTier: 0,  // active drift (SHIFT)
   bestLap: 0, lapStart: 0, lap: 1,
   position: 7, gapAhead: 0, gapBehind: 0,
   banner: '', bannerSub: '', bannerUntil: 0,
@@ -95,7 +178,9 @@ function resetRace() {
   for (const k of stagedKarts) k.visible = false;
   for (const c of crates) { c.active = true; c.mesh.visible = c.halo.visible = c.ring.visible = true; }
   state.time = 0; state.item = null; state.boostUntil = 0;
-  state.driftScore = 0; state.bestLap = 0; state.lapStart = 0; state.lap = 1;
+  state.driftScore = 0; state.drifting = false; state.driftTime = 0; state.driftTier = 0;
+  sparks.visible = false; trophy.visible = false; confetti.visible = false;
+  state.bestLap = 0; state.lapStart = 0; state.lap = 1;
   state.result = null; state.banner = ''; state.message = '';
   state.startS = gridSlot(6).s;
   state.finishS = state.startS + LAPS * LAP_DIST;
@@ -159,7 +244,8 @@ function readInput() {
   const down = keys.KeyS || keys.ArrowDown;
   let steer = (keys.KeyA || keys.ArrowLeft ? -1 : 0) + (keys.KeyD || keys.ArrowRight ? 1 : 0);
   if (!steer && Math.abs(pointerSteer) > 0.25) steer = Math.sign(pointerSteer) * 0.7;
-  return { throttle: up ? 1 : 0, brake: down ? 1 : 0, steer };
+  const drift = Boolean(keys.ShiftLeft || keys.ShiftRight);
+  return { throttle: up ? 1 : 0, brake: down ? 1 : 0, steer, drift };
 }
 
 function autopilot() {
@@ -175,7 +261,14 @@ function autopilot() {
   if (state.item === 'TURBO' && player.speed > 40) useItem();
   if (state.item === 'MAGMA' && state.gapAhead > 0 && state.gapAhead < 1.6) useItem();
   if (state.item === 'SHIELD') useItem();
-  return { throttle: 1, brake: 0, steer: Math.max(-1, Math.min(1, (targetLane - player.lane) * 0.3)) };
+  const laneErr = targetLane - player.lane;
+  // Test driver drifts the big lane changes: hold SHIFT while the error is
+  // large, release into the mini-turbo once roughly lined up again.
+  const drift = Math.abs(laneErr) > 2.4 && player.speed > 34;
+  return {
+    throttle: 1, brake: 0, drift,
+    steer: Math.max(-1, Math.min(1, laneErr * 0.3)) || (drift ? Math.sign(laneErr) : 0),
+  };
 }
 
 // ---------- items ----------
@@ -250,18 +343,55 @@ function stepPlayer(dt, input) {
   else player.speed -= 9 * dt;
   if (input.brake) player.speed -= 30 * dt;
   player.speed = Math.max(-8, Math.min(top, player.speed));
-  // Steering moves the kart across the track; in the ash zone the same input bites
-  // 18% less and the slide pays out drift points instead.
-  const steerRate = (4.6 + player.speed * 0.055) * grip;
+  // Steering moves the kart across the track; in the ash zone the same input
+  // bites 18% less. Active drift: hold SHIFT while steering above 28 m/s and
+  // the kart breaks sideways — lane travel quickens, the nose yaws into the
+  // slide, wheel sparks climb the three tiers, and releasing SHIFT (or
+  // scrubbing below 20 m/s) fires a mini-turbo sized by the tier reached.
+  const wantDrift = input.drift && input.steer !== 0 && player.speed > 28;
+  if (!state.drifting && wantDrift) {
+    state.drifting = true;
+    state.driftDir = Math.sign(input.steer);
+    state.driftTime = 0;
+    state.driftTier = 0;
+    beep(320, 0.12, 'sawtooth');
+  }
+  if (state.drifting && (!input.drift || player.speed < 20)) {
+    const tier = state.driftTier;
+    state.drifting = false;
+    state.driftTime = 0;
+    state.driftTier = 0;
+    sparks.visible = false;
+    if (tier >= 1) {
+      state.boostUntil = Math.max(state.boostUntil, state.time + TIER_BOOST[tier]);
+      say(`MINI-TURBO TIER ${tier}!`, 1.1);
+      beep(620 + tier * 220, 0.2, 'sawtooth');
+    }
+  }
+  const steerRate = (4.6 + player.speed * 0.055) * grip * (state.drifting ? 1.45 : 1);
   player.lane += input.steer * steerRate * dt;
   player.lane = Math.max(-6.4, Math.min(6.4, player.lane));
-  if (input.steer && player.speed > 30) {
-    state.driftScore += Math.round(dt * (ash ? 120 : 55));
+  let yaw = input.steer * -0.16 * grip;
+  if (state.drifting) {
+    state.driftTime += dt;
+    const tier = state.driftTime > 1.6 ? 3 : state.driftTime > 0.9 ? 2 : state.driftTime > 0.35 ? 1 : 0;
+    if (tier > state.driftTier) beep(500 + tier * 260, 0.1, 'square');
+    state.driftTier = tier;
+    // Slide pays: base rate, doubled in the ash, scaled by tier reached.
+    state.driftScore += Math.round(dt * (ash ? 170 : 85) * (1 + tier * 0.6));
+    if (!boosting) player.speed = Math.max(20, player.speed - 2.2 * dt);  // scrub
+    yaw = state.driftDir * -0.58;                    // nose swung into the slide
+    sparks.visible = true;
+    sparkMat.color.setHex(TIER_COLORS[tier]);
+    sparkMat.size = 0.3 + tier * 0.09;
+    scatterSparks(state.driftDir);
+  } else if (input.steer && player.speed > 30) {
+    state.driftScore += Math.round(dt * (ash ? 120 : 55));   // plain cornering still pays a little
   }
   player.s += player.speed * dt;
   flame.visible = boosting;
   if (boosting) flame.scale.set(1, 1 + Math.sin(state.time * 40) * 0.25, 1);
-  return input.steer * -0.16 * grip;
+  return yaw;
 }
 
 function stepRival(r, dt) {
@@ -340,10 +470,25 @@ function stepRace(dt) {
     state.mode = 'finished';
     state.result = { position: state.position, time: state.time };
     beep(state.position === 1 ? 1046 : 392, 0.5, 'triangle');
+    if (state.position === 1) celebrate();
   }
   syncMeshes(steerYaw);
   player.mesh.position.y = Math.abs(Math.sin(state.time * 9)) * 0.05;
-  player.mesh.rotation.z = input.steer * -0.05;
+  player.mesh.rotation.z = state.drifting ? state.driftDir * 0.14 : input.steer * -0.05;
+}
+
+// P1 celebration: trophy planted beside the hero, confetti over the gantry.
+function celebrate() {
+  const t = wrapT(player.s);
+  const p = curve.getPoint(t), tan = curve.getTangent(t);
+  const n = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
+  const side = p.clone().addScaledVector(n, player.lane + 4.6);
+  trophy.position.set(side.x, 0, side.z);
+  trophy.scale.setScalar(1.9);
+  trophy.visible = true;
+  const mid = p.clone().addScaledVector(n, player.lane);
+  confetti.position.set(mid.x, 0, mid.z);
+  confetti.visible = true;
 }
 
 function fmtTime(sec) {
@@ -397,6 +542,9 @@ function drawHud() {
   const sx = hud.width / 1280, sy = hud.height / 800;
   hg.setTransform(sx, 0, 0, sy, 0, 0);
   hg.clearRect(0, 0, 1280, 800);
+  // Staged dossier frames use a compact HUD (shotlist hard gate: HUD boxes
+  // <= ~15% of frame, never covering hero/landmark); live HUD keeps v6 size.
+  const st = Boolean(FRAME);
   const panel = (x, y, w, h) => {
     hg.fillStyle = 'rgba(10,12,20,0.62)';
     hg.beginPath(); hg.roundRect(x, y, w, h, 10); hg.fill();
@@ -404,62 +552,87 @@ function drawHud() {
   };
   hg.textBaseline = 'middle'; hg.textAlign = 'left';
   // lap + position
-  panel(18, 16, 286, 64);
-  hg.fillStyle = '#fff'; hg.font = '800 30px Arial';
-  hg.fillText(`LAP ${state.lap}/${LAPS}`, 34, 40);
-  hg.fillStyle = '#ffd34d'; hg.fillText(`P${state.position}`, 168, 40);
-  hg.fillStyle = 'rgba(255,255,255,0.75)'; hg.font = '700 17px Arial';
-  hg.fillText(`OF ${KARTS} KARTS`, 168, 66);
-  hg.fillText('VOLCANO GP', 34, 66);
+  if (st) panel(16, 14, 202, 50); else panel(18, 16, 286, 64);
+  hg.fillStyle = '#fff'; hg.font = st ? '800 25px Arial' : '800 30px Arial';
+  hg.fillText(`LAP ${state.lap}/${LAPS}`, 30, st ? 33 : 40);
+  hg.fillStyle = '#ffd34d'; hg.fillText(`P${state.position}`, st ? 136 : 168, st ? 33 : 40);
+  hg.fillStyle = 'rgba(255,255,255,0.75)'; hg.font = st ? '700 13px Arial' : '700 17px Arial';
+  hg.fillText(`OF ${KARTS} KARTS`, st ? 136 : 168, st ? 54 : 66);
+  hg.fillText('VOLCANO GP', 30, st ? 54 : 66);
   // clock + gaps
-  panel(452, 16, 376, 64);
-  hg.fillStyle = '#fff'; hg.font = '800 30px Arial'; hg.textAlign = 'center';
-  hg.fillText(fmtTime(state.time), 640, 40);
-  hg.fillStyle = '#7dff9a'; hg.font = '800 19px Arial';
+  if (st) panel(498, 14, 284, 50); else panel(452, 16, 376, 64);
+  hg.fillStyle = '#fff'; hg.font = st ? '800 25px Arial' : '800 30px Arial'; hg.textAlign = 'center';
+  hg.fillText(fmtTime(state.time), 640, st ? 33 : 40);
+  hg.fillStyle = '#7dff9a'; hg.font = st ? '800 16px Arial' : '800 19px Arial';
   const gapText = state.position === 1
     ? `LEADING · ▼ +${state.gapBehind.toFixed(1)}`
     : `▲ RIVAL +${state.gapAhead.toFixed(1)}   ▼ +${state.gapBehind.toFixed(1)}`;
-  hg.fillText(gapText, 640, 66);
-  // drift + grip
-  panel(462, 92, 356, 44);
+  hg.fillText(gapText, 640, st ? 54 : 66);
+  // drift + grip; staged title/duel frames promote it to one giant
+  // consequence number, readable at thumbnail size, clear of the hero.
   const ash = inAsh(wrapT(player.s));
-  hg.fillStyle = '#ffb36b'; hg.font = '800 22px Arial';
-  hg.fillText(`DRIFT +${state.driftScore} · ${ash ? 'ASH GRIP −18%' : 'GRIP 100%'}`, 640, 115);
+  const poster = FRAME === 'title' || FRAME === 'start' || FRAME === 'duel' || FRAME === 'play';
+  if (poster) {
+    hg.textAlign = 'left';
+    hg.font = '900 72px Arial';
+    hg.lineWidth = 8; hg.strokeStyle = 'rgba(8,10,18,0.85)';
+    const big = `DRIFT +${state.driftScore}`;
+    hg.strokeText(big, 28, 620);
+    hg.fillStyle = '#ffd34d'; hg.fillText(big, 28, 620);
+    hg.font = '900 30px Arial'; hg.lineWidth = 6;
+    const sub = ash ? 'ASH GRIP −18%' : 'GRIP 100% · ASH −18% AHEAD';
+    hg.strokeText(sub, 32, 664);
+    hg.fillStyle = '#ffb36b'; hg.fillText(sub, 32, 666);
+  } else {
+    if (st) panel(450, 74, 380, 36); else panel(412, 92, 456, 44);
+    hg.fillStyle = '#ffb36b'; hg.font = st ? '800 19px Arial' : '800 22px Arial';
+    const tierText = state.drifting ? `DRIFT TIER ${state.driftTier}/3` : 'SHIFT = DRIFT';
+    hg.fillText(`DRIFT +${state.driftScore} · ${tierText} · ${ash ? 'ASH −18%' : 'GRIP 100%'}`, 640, st ? 93 : 115);
+    if (state.drifting) {   // tier pips in spark colours
+      const cols = ['#4dc3ff', '#ff8a1e', '#ffd23e'];
+      for (let i = 0; i < 3; i++) {
+        hg.fillStyle = i < state.driftTier ? cols[i] : 'rgba(255,255,255,0.25)';
+        hg.beginPath(); hg.arc(596 + i * 44, 152, 11, 0, 7); hg.fill();
+      }
+    }
+  }
   hg.textAlign = 'left';
-  // minimap with live dots
-  panel(1062, 16, 200, 150);
+  // minimap with live dots (compact on staged frames)
+  const mm = st ? { x: 1144, y: 14, w: 120, h: 94 } : { x: 1062, y: 16, w: 200, h: 150 };
+  panel(mm.x, mm.y, mm.w, mm.h);
   const pts = [];
   for (let i = 0; i <= 80; i++) pts.push(curve.getPoint(i / 80));
   let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
   for (const p of pts) { mnx = Math.min(mnx, p.x); mxx = Math.max(mxx, p.x); mnz = Math.min(mnz, p.z); mxz = Math.max(mxz, p.z); }
-  const mx = (p) => 1082 + (p.x - mnx) / (mxx - mnx) * 160;
-  const mz = (p) => 36 + (p.z - mnz) / (mxz - mnz) * 112;
-  hg.strokeStyle = 'rgba(255,255,255,0.85)'; hg.lineWidth = 5; hg.lineJoin = 'round';
+  const mx = (p) => mm.x + 14 + (p.x - mnx) / (mxx - mnx) * (mm.w - 28);
+  const mz = (p) => mm.y + 14 + (p.z - mnz) / (mxz - mnz) * (mm.h - 36);
+  hg.strokeStyle = 'rgba(255,255,255,0.85)'; hg.lineWidth = st ? 4 : 5; hg.lineJoin = 'round';
   hg.beginPath();
   pts.forEach((p, i) => i ? hg.lineTo(mx(p), mz(p)) : hg.moveTo(mx(p), mz(p)));
   hg.closePath(); hg.stroke();
   for (const r of rivals) {
     const p = curve.getPoint(wrapT(r.s));
-    hg.fillStyle = '#ff5252'; hg.beginPath(); hg.arc(mx(p), mz(p), 4, 0, 7); hg.fill();
+    hg.fillStyle = '#ff5252'; hg.beginPath(); hg.arc(mx(p), mz(p), st ? 3 : 4, 0, 7); hg.fill();
   }
   const pp = curve.getPoint(wrapT(player.s));
-  hg.fillStyle = '#ffd34d'; hg.beginPath(); hg.arc(mx(pp), mz(pp), 7, 0, 7); hg.fill();
-  hg.fillStyle = 'rgba(255,255,255,0.8)'; hg.font = '700 15px Arial';
-  hg.fillText('VOLCANO CIRCUIT', 1082, 158);
+  hg.fillStyle = '#ffd34d'; hg.beginPath(); hg.arc(mx(pp), mz(pp), st ? 5 : 7, 0, 7); hg.fill();
+  hg.fillStyle = 'rgba(255,255,255,0.8)'; hg.font = st ? '700 11px Arial' : '700 15px Arial';
+  hg.fillText('VOLCANO CIRCUIT', mm.x + 14, mm.y + mm.h - 11);
   // speed + item
-  panel(1030, 676, 232, 106);
-  hg.fillStyle = '#fff'; hg.font = '800 64px Arial';
-  hg.fillText(String(Math.max(0, Math.round(player.speed * 3.6))), 1052, 722);
-  hg.fillStyle = '#ffd34d'; hg.font = '800 22px Arial'; hg.fillText('KM/H', 1180, 706);
-  hg.fillStyle = state.item ? '#7dff9a' : 'rgba(255,255,255,0.8)'; hg.font = '700 19px Arial';
-  hg.fillText(state.item ? `ITEM: ${state.item}` : 'ITEM: —', 1052, 762);
+  if (st) panel(1096, 700, 168, 78); else panel(1030, 676, 232, 106);
+  hg.fillStyle = '#fff'; hg.font = st ? '800 48px Arial' : '800 64px Arial';
+  hg.fillText(String(Math.max(0, Math.round(player.speed * 3.6))), st ? 1114 : 1052, st ? 732 : 722);
+  hg.fillStyle = '#ffd34d'; hg.font = st ? '800 17px Arial' : '800 22px Arial';
+  hg.fillText('KM/H', st ? 1204 : 1180, st ? 720 : 706);
+  hg.fillStyle = state.item ? '#7dff9a' : 'rgba(255,255,255,0.8)'; hg.font = st ? '700 15px Arial' : '700 19px Arial';
+  hg.fillText(state.item ? `ITEM: ${state.item}` : 'ITEM: —', st ? 1114 : 1052, st ? 762 : 762);
   if (state.time < player.shieldUntil) {
-    hg.fillStyle = '#7dd8ff'; hg.fillText('SHIELD', 1160, 762);
+    hg.fillStyle = '#7dd8ff'; hg.fillText('SHIELD', st ? 1196 : 1160, 762);
   }
   // quantified depth strip
-  panel(18, 724, 500, 58);
-  hg.fillStyle = '#fff'; hg.font = '800 20px Arial';
-  hg.fillText('12 KARTS · 3 LAPS · 14 CRATES · 3 ITEMS', 36, 754);
+  if (st) panel(16, 734, 502, 42); else panel(18, 724, 618, 58);
+  hg.fillStyle = '#fff'; hg.font = st ? '800 16.5px Arial' : '800 20px Arial';
+  hg.fillText('12 KARTS · 3 LAPS · 14 CRATES · 3 ITEMS · 3 DRIFT TIERS', st ? 30 : 36, st ? 756 : 754);
   // transient message
   if (state.message && state.time < state.messageUntil) {
     hg.textAlign = 'center';
@@ -470,30 +643,35 @@ function drawHud() {
     hg.textAlign = 'left';
   }
   if (state.banner && state.time < state.bannerUntil) {
-    banner(state.banner, state.bannerSub, '#ffd34d');
+    banner(state.banner, state.bannerSub, '#ffd34d', FRAME ? 74 : 126);
   }
 }
 
-function banner(big, sub, col) {
+function banner(big, sub, col, top = 126) {
+  // Staged frames: narrower/shorter banner so the landmark stays uncovered.
+  const st = Boolean(FRAME);
+  const w = st ? 540 : 700, h = st ? 82 : 108;
   hg.textAlign = 'center'; hg.textBaseline = 'middle';
   hg.fillStyle = 'rgba(8,10,18,0.55)';
-  hg.beginPath(); hg.roundRect(290, 126, 700, 108, 16); hg.fill();
+  hg.beginPath(); hg.roundRect(640 - w / 2, top, w, h, 16); hg.fill();
   hg.strokeStyle = col; hg.lineWidth = 3; hg.stroke();
-  hg.fillStyle = col; hg.font = '900 60px Arial'; hg.fillText(big, 640, 168);
-  hg.fillStyle = '#ffffff'; hg.font = '800 25px Arial'; hg.fillText(sub, 640, 212);
+  hg.fillStyle = col; hg.font = st ? '900 46px Arial' : '900 60px Arial';
+  hg.fillText(big, 640, top + (st ? 32 : 42));
+  hg.fillStyle = '#ffffff'; hg.font = st ? '800 20px Arial' : '800 25px Arial';
+  hg.fillText(sub, 640, top + (st ? 64 : 86));
   hg.textAlign = 'left';
 }
 
 function drawOverlays() {
   if (state.mode === 'title') {
-    banner('VOLCANO GP', '12 KARTS · 3 LAPS · 14 CRATES', '#ffd34d');
+    banner('VOLCANO GP', '12 KARTS · 3 LAPS · 14 CRATES · 3 DRIFT TIERS', '#ffd34d', 92);
     hg.textAlign = 'center';
     hg.fillStyle = 'rgba(8,10,18,0.62)';
     hg.beginPath(); hg.roundRect(340, 640, 600, 64, 14); hg.fill();
     hg.fillStyle = '#fff'; hg.font = '800 26px Arial';
     hg.fillText('CLICK OR ENTER TO RACE', 640, 664);
     hg.font = '700 18px Arial'; hg.fillStyle = 'rgba(255,255,255,0.8)';
-    hg.fillText('WASD DRIVE · CLICK / SPACE USE ITEM', 640, 690);
+    hg.fillText('WASD DRIVE · SHIFT DRIFT · CLICK / SPACE ITEM', 640, 690);
     hg.textAlign = 'left';
   } else if (state.mode === 'countdown') {
     const n = Math.ceil(state.countdown);
@@ -503,13 +681,15 @@ function drawOverlays() {
     banner(
       win ? 'P1 · YOU WIN' : `P${state.result.position} · ${state.result.position === 2 ? 'SO CLOSE' : 'FINISH'}`,
       `TIME ${fmtTime(state.result.time)} · BEST LAP ${fmtTime(state.bestLap)} · DRIFT +${state.driftScore}`,
-      win ? '#ffd34d' : '#ff8a8a'
+      win ? '#ffd34d' : '#ff8a8a',
+      FRAME ? 118 : 126
     );
     hg.textAlign = 'center';
     hg.fillStyle = 'rgba(8,10,18,0.62)';
-    hg.beginPath(); hg.roundRect(440, 640, 400, 52, 14); hg.fill();
-    hg.fillStyle = '#fff'; hg.font = '800 24px Arial';
-    hg.fillText('CLICK OR R TO RACE AGAIN', 640, 667);
+    if (FRAME) { hg.beginPath(); hg.roundRect(470, 676, 340, 42, 14); hg.fill(); }
+    else { hg.beginPath(); hg.roundRect(440, 640, 400, 52, 14); hg.fill(); }
+    hg.fillStyle = '#fff'; hg.font = FRAME ? '800 20px Arial' : '800 24px Arial';
+    hg.fillText('CLICK OR R TO RACE AGAIN', 640, FRAME ? 698 : 667);
     hg.textAlign = 'left';
   }
 }
@@ -517,76 +697,155 @@ function drawOverlays() {
 // ---------- staged dossier frames (?frame=title|duel|win|loss) ----------
 // Each frame is a real race state rendered by the same code: positions, gaps, lap,
 // speed and drift on the HUD are computed from the staged state, never typed in.
+// Shotlist mapping (4 distinct cameras, 3-second read):
+//   title = SHOT 01 SIGNATURE HOOK  (low rear 3/4, hero mid-drift, volcano+gantry)
+//   duel  = SHOT 02 PACK BATTLE     (tight side/front 3/4, 5 karts door to door)
+//   win   = SHOT 04 CONTRAST PAYOFF (front 3/4 through the FINISH gantry)
+//   loss  = SHOT 03 WORLD VISTA     (high wide elevated, S-curve + aerial haze)
+function shotCam(anchor, back, side, height, ahead, lookSide, lookY, fov) {
+  const t = wrapT(anchor.s);
+  const p = curve.getPoint(t), tan = curve.getTangent(t);
+  const n = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
+  const base = p.clone().addScaledVector(n, anchor.lane);
+  const cam = base.clone().addScaledVector(tan, -back).addScaledVector(n, side);
+  camera.position.set(cam.x, height, cam.z);
+  const look = base.clone().addScaledVector(tan, ahead).addScaledVector(n, lookSide);
+  camera.lookAt(look.x, lookY, look.z);
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+}
+
 function stageFrame(frame) {
   resetRace();
   state.mode = 'racing';
   if (frame === 'title' || frame === 'start') {
-    // Frozen v6 cover: staged karts, cover camera, mid-race HUD state.
-    for (const r of racers) r.mesh.visible = false;
-    for (const k of stagedKarts) k.visible = true;
+    // SHOT 01 SIGNATURE HOOK: low rear 3/4, hero sliding out of the bend in
+    // the lower-right third, volcano + gantry whole behind, field in depth.
+    for (const k of stagedKarts) k.visible = false;
     state.time = 8.7; state.lap = 2; state.driftScore = 120;
-    player.s = 0.15 * LAP_DIST + LAP_DIST;      // lap 2, hero foreground
-    player.lane = 4.2; player.speed = 186 / 3.6;
-    rivals[0].s = player.s + 20;                    // #3 just ahead: P4 with two more up the road
-    rivals[1].s = player.s + 48;
-    rivals[2].s = player.s + 84;
-    rivals[3].s = player.s - 36;
-    for (let i = 4; i < rivals.length; i++) rivals[i].s = player.s - 55 - i * 18;
+    player.s = 0.175 * LAP_DIST + LAP_DIST;      // lap 2, hero foreground
+    player.lane = 2.6; player.speed = 186 / 3.6;
+    player.mesh.scale.setScalar(1.9);
+    rivals[0].s = player.s + 20; rivals[0].lane = -1.7;   // #3 blue, ahead-left
+    rivals[0].mesh.scale.setScalar(1.45);
+    rivals[1].s = player.s + 11; rivals[1].lane = 4.7;    // #5 purple-pink, right
+    rivals[1].mesh.scale.setScalar(1.25);
+    rivals[2].s = player.s + 52; rivals[2].lane = 1.6;    // #11 green, mid-depth
+    rivals[2].mesh.scale.setScalar(1.2);
+    rivals[3].s = player.s - 27; rivals[3].lane = 5.0;    // #9 orange, chasing far right edge
+    rivals[3].mesh.scale.setScalar(1.15);
+    for (let i = 4; i < rivals.length; i++) {             // exactly 3 ahead: P4 is honest
+      rivals[i].s = player.s - 34 - i * 15;
+      rivals[i].lane = (i % 3 - 1) * 2.8;
+      rivals[i].mesh.scale.setScalar(1.1);
+    }
+    // Mid-drift tier 1: controlled blue sparks, never a blob swallowing the kart.
+    state.drifting = true; state.driftDir = -1; state.driftTier = 1; state.driftTime = 0.6;
+    sparks.visible = true;
+    sparkMat.color.setHex(TIER_COLORS[1]);
+    sparkMat.size = 0.36;
+    scatterSparks(-1);
     updateStandings();
-    coverCamera();
+    syncMeshes(0.58);
+    player.mesh.rotation.z = -0.14;
+    // Low (2.3) and left of the hero so he sits lower-right; look up the
+    // straight so gantry + volcano fill the upper frame, banner clear of both.
+    shotCam(player, 10.5, -4.8, 2.1, 22, -1.6, 4.2, 55);
     return;
   }
   if (frame === 'duel' || frame === 'play') {
-    // Item duel at the first crate row: hero lines up a crate, #3 and #5 alongside.
+    // SHOT 02 PACK BATTLE: tight side/front 3/4 (not chase), five karts door
+    // to door at the crate row, hero stealing the inside line mid-drift.
     state.time = 12.4; state.lap = 2; state.driftScore = 240; state.item = 'TURBO';
-    player.s = 0.528 * LAP_DIST + LAP_DIST;
-    player.lane = -2.05; player.speed = 47;
-    rivals[0].s = player.s + 16; rivals[0].lane = -3.4;   // #3 blue, ahead-left
-    rivals[1].s = player.s + 5; rivals[1].lane = 2.9;     // #5 purple-pink, right shoulder
-    rivals[2].s = player.s + 58; rivals[2].lane = 1.2;
-    for (let i = 3; i < rivals.length; i++) { rivals[i].s = player.s - 20 - i * 16; rivals[i].lane = (i % 3 - 1) * 2.8; }
+    player.s = 0.338 * LAP_DIST + LAP_DIST;
+    player.lane = -2.2; player.speed = 47;                // hero nearest the lens
+    player.mesh.scale.setScalar(1.6);
+    rivals[0].s = player.s + 9; rivals[0].lane = 3.9;     // #3 blue, ahead inside
+    rivals[0].mesh.scale.setScalar(1.4);
+    rivals[1].s = player.s + 3; rivals[1].lane = 1.4;     // #5 purple-pink, inside shoulder
+    rivals[1].mesh.scale.setScalar(1.4);
+    rivals[2].s = player.s + 17; rivals[2].lane = -0.6;   // #11 green, up the road
+    rivals[2].mesh.scale.setScalar(1.25);
+    rivals[3].s = player.s - 8; rivals[3].lane = 3.6;     // #9 orange, diving inside behind
+    rivals[3].mesh.scale.setScalar(1.35);
+    rivals[4].s = player.s - 13; rivals[4].lane = -0.4;   // #1 white, behind the pack
+    rivals[4].mesh.scale.setScalar(1.3);
+    for (let i = 5; i < rivals.length; i++) { rivals[i].s = player.s - 30 - i * 14; rivals[i].lane = (i % 3 - 1) * 2.8; }
     state.banner = 'DUEL FOR P4';
-    state.bannerSub = 'ITEM CRATES AHEAD · TURBO READY';
+    state.bannerSub = 'DRIFT TIER 2 · RELEASE FOR MINI-TURBO';
     state.bannerUntil = 1e9;
+    // Mid-drift moment: hero sliding sideways, orange tier-2 sparks flying.
+    state.drifting = true; state.driftDir = -1; state.driftTier = 2; state.driftTime = 1.2;
+    sparks.visible = true;
+    sparkMat.color.setHex(TIER_COLORS[2]);
+    sparkMat.size = 0.44;
+    scatterSparks(-1);
     updateStandings();
-    syncMeshes(-0.08);
-    snapChase();
+    syncMeshes(0.58);
+    player.mesh.rotation.z = -0.14;
+    // Camera abeam the hero on the open side (billboards crowd the other),
+    // slightly ahead and low: pack reads across frame, crate row (t=0.385)
+    // waits in the background the pack is charging into.
+    shotCam(player, -3, -12.8, 3.2, -1, 1.6, 1.7, 48);
     return;
   }
   if (frame === 'win' || frame === 'end') {
+    // SHOT 04 CONTRAST PAYOFF: front 3/4 as the hero bursts through the
+    // FINISH gantry — face, trophy, confetti, beaten field behind the line.
+    // The t=0.385 crate row sat giant in the foreground last round; that row
+    // is already collected by now, so it leaves the frame entirely.
+    for (const c of crates) {
+      if (Math.abs(c.t - 0.385) < 0.01) { c.active = false; c.mesh.visible = c.halo.visible = c.ring.visible = false; }
+    }
     state.time = 21.8; state.lap = 3; state.driftScore = 860; state.bestLap = 6.9;
-    player.s = state.finishS + 4; player.lane = 0.6; player.speed = 50;
-    rivals[0].s = player.s - 76; rivals[0].lane = -2.4;
-    rivals[1].s = player.s - 118; rivals[1].lane = 2.6;
-    for (let i = 2; i < rivals.length; i++) { rivals[i].s = player.s - 140 - i * 12; rivals[i].lane = (i % 3 - 1) * 2.9; }
+    player.s = state.finishS + 20; player.lane = -0.8; player.speed = 50;
+    player.mesh.scale.setScalar(1.85);
+    rivals[0].s = state.finishS - 30; rivals[0].lane = -2.6;
+    rivals[0].mesh.scale.setScalar(1.3);
+    rivals[1].s = state.finishS - 52; rivals[1].lane = 2.7;
+    rivals[1].mesh.scale.setScalar(1.25);
+    for (let i = 2; i < rivals.length; i++) { rivals[i].s = state.finishS - 70 - i * 11; rivals[i].lane = (i % 3 - 1) * 2.9; }
     state.mode = 'finished';
     updateStandings();
     state.result = { position: state.position, time: state.time };
-    syncMeshes(0);
-    snapChase();
+    syncMeshes(-0.3);
+    celebrate();
+    trophy.scale.setScalar(1.55);
+    // Ahead and to the side, low: hero charges at the lens, gantry frames him.
+    shotCam(player, -17, 10, 4.2, -8, -1.5, 2.8, 50);
     return;
   }
   if (frame === 'loss') {
+    // SHOT 03 WORLD VISTA: high wide elevated — the whole S-curve unrolls
+    // foreground to horizon through aerial haze, #3 already across under the
+    // gantry, hero chasing below with the gap readable from above.
     state.time = 22.4; state.lap = 3; state.driftScore = 790; state.bestLap = 7.1;
-    rivals[0].s = state.finishS + 20; rivals[0].lane = -1.8; rivals[0].speed = 49;
-    player.s = state.finishS - 29; player.lane = 1.4; player.speed = 51;
-    rivals[1].s = player.s - 68; rivals[1].lane = 3.1;
-    for (let i = 2; i < rivals.length; i++) { rivals[i].s = player.s - 110 - i * 12; rivals[i].lane = (i % 3 - 1) * 2.9; }
+    rivals[0].s = state.finishS + 17; rivals[0].lane = -1.6; rivals[0].speed = 49;
+    rivals[0].mesh.scale.setScalar(1.6);
+    player.s = state.finishS - 36; player.lane = 2.2; player.speed = 51;
+    player.mesh.scale.setScalar(1.7);
+    rivals[1].s = player.s - 30; rivals[1].lane = 3.6;
+    rivals[1].mesh.scale.setScalar(1.4);
+    rivals[2].s = player.s - 52; rivals[2].lane = -3.2;
+    rivals[2].mesh.scale.setScalar(1.3);
+    for (let i = 3; i < rivals.length; i++) { rivals[i].s = player.s - 78 - i * 12; rivals[i].lane = (i % 3 - 1) * 2.9; }
     state.mode = 'finished';
     updateStandings();
     state.result = { position: state.position, time: state.time };
-    syncMeshes(0);
-    snapChase();
+    syncMeshes(0.12);
+    // ~5x hero height, offset to the side so the curve bends through frame;
+    // look past the gantry so volcano + horizon close the vista.
+    shotCam(player, 17, -13.5, 23, 42, 2, 1.5, 62);
   }
 }
 
-function snapChase() {
+function snapChase(back = 12.5, height = 5.2, ahead = 16) {
   const t = wrapT(player.s);
   const p = curve.getPoint(t), tan = curve.getTangent(t);
   const n = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
   const kartPos = p.clone().addScaledVector(n, player.lane);
-  camera.position.copy(kartPos.clone().addScaledVector(tan, -12.5).add(new THREE.Vector3(0, 5.2, 0)));
-  camera.lookAt(kartPos.clone().addScaledVector(tan, 16).add(new THREE.Vector3(0, 1.6, 0)));
+  camera.position.copy(kartPos.clone().addScaledVector(tan, -back).add(new THREE.Vector3(0, height, 0)));
+  camera.lookAt(kartPos.clone().addScaledVector(tan, ahead).add(new THREE.Vector3(0, 1.6, 0)));
   camera.fov = 57;
   camera.updateProjectionMatrix();
 }
@@ -606,7 +865,7 @@ function loop(now, manual = false) {
     renderer.render(scene, camera);
     drawHud();
     if (FRAME === 'title' || FRAME === 'start') {
-      banner('VOLCANO GP', '12 KARTS · 3 LAPS · 14 CRATES', '#ffd34d');
+      banner('VOLCANO GP', '12 KARTS · 3 LAPS · 14 CRATES · 3 DRIFT TIERS', '#ffd34d', 74);
     }
     if (state.mode === 'finished') drawOverlays();
     return;
@@ -636,6 +895,7 @@ function loop(now, manual = false) {
     chaseCamera(Math.min(dt, 0.05));
   } else if (state.mode === 'finished') {
     state.time += dt;
+    if (confetti.visible) { confetti.rotation.y += dt * 0.35; trophy.rotation.y += dt * 0.8; }
     player.speed = Math.max(0, player.speed - 12 * dt);
     player.s += player.speed * dt;
     for (const r of rivals) stepRival(r, dt);
@@ -687,7 +947,7 @@ if (FRAME) {
   // Staged dossier frame: one render of the frozen state, no animation loop.
   renderer.render(scene, camera);
   drawHud();
-  if (FRAME === 'title' || FRAME === 'start') banner('VOLCANO GP', '12 KARTS · 3 LAPS · 14 CRATES', '#ffd34d');
+  if (FRAME === 'title' || FRAME === 'start') banner('VOLCANO GP', '12 KARTS · 3 LAPS · 14 CRATES · 3 DRIFT TIERS', '#ffd34d', 74);
   if (state.mode === 'finished') drawOverlays();
   window.__frameReady = true;
   window.__shotReady = true;
