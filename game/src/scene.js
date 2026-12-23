@@ -5,15 +5,25 @@
 import * as THREE from 'three';
 
 const W = 1280, H = 800;
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-renderer.setSize(W, H);
-const LOWFX = new URLSearchParams(location.search).get('lowfx') === '1';   // headless test mode
-// Software renderers (SwiftShader/llvmpipe) get a lighter pipeline from frame one.
-const glInfo = renderer.getContext().getExtension('WEBGL_debug_renderer_info');
-const glName = glInfo ? String(renderer.getContext().getParameter(glInfo.UNMASKED_RENDERER_WEBGL)) : '';
+const sceneParams = new URLSearchParams(location.search);
+const LOWFX = sceneParams.get('lowfx') === '1';   // headless test mode
+const FRAME_MODE = Boolean(sceneParams.get('frame') || sceneParams.get('shot'));
+// Software renderers (SwiftShader/llvmpipe) get a lighter pipeline from frame one
+// in live gameplay; staged dossier frames keep the exact shipped pipeline.
+// Probe the renderer name before creating the real context so antialias can be
+// dropped only where it is ruinously slow (software GL, live mode).
+const probeGl = document.createElement('canvas').getContext('webgl2');
+const probeInfo = probeGl ? probeGl.getExtension('WEBGL_debug_renderer_info') : null;
+const glName = probeInfo ? String(probeGl.getParameter(probeInfo.UNMASKED_RENDERER_WEBGL)) : '';
 const SOFTWARE_GL = /swiftshader|llvmpipe|software/i.test(glName);
-renderer.setPixelRatio(SOFTWARE_GL ? 0.5 : Math.min(window.devicePixelRatio || 1, 2));
-renderer.shadowMap.enabled = true;
+const LIGHT_PIPELINE = SOFTWARE_GL && !FRAME_MODE;
+const renderer = new THREE.WebGLRenderer({
+  antialias: !LIGHT_PIPELINE,
+  preserveDrawingBuffer: FRAME_MODE,
+});
+renderer.setPixelRatio(LIGHT_PIPELINE ? 0.35 : Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(W, H);
+renderer.shadowMap.enabled = !LIGHT_PIPELINE;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1682,4 +1692,4 @@ for (let i = 0; i < 18; i++) {
 // switches to a chase camera once the race starts.
 const COVER_CAM = { pos: [11.6, 3.9, 21.5], look: [-4.2, 1.7, -25], fov: 57 };
 
-export { THREE, renderer, scene, camera, curve, kart, placeKart, crates, stagedKarts, COVER_CAM, W, H, sun };
+export { THREE, renderer, scene, camera, curve, kart, placeKart, crates, stagedKarts, COVER_CAM, W, H, sun, SOFTWARE_GL, FRAME_MODE };
