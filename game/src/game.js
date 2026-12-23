@@ -2,7 +2,7 @@
 // Twelve karts, three laps, fourteen item crates, three items. Every HUD number is
 // computed from race state each frame: lap, position, gaps, speed, drift score,
 // ash-zone grip and the minimap dots all come from the simulation below.
-import { THREE, renderer, scene, camera, curve, kart, crates, stagedKarts, COVER_CAM } from './scene.js';
+import { THREE, renderer, scene, camera, curve, kart, crates, stagedKarts, COVER_CAM, sun, SOFTWARE_GL, FRAME_MODE } from './scene.js';
 
 const params = new URLSearchParams(location.search);
 const FRAME = params.get('frame') || params.get('shot');
@@ -154,7 +154,7 @@ addEventListener('pointerdown', () => {
 });
 
 function readInput() {
-  if (AUTO) return autopilot();
+  if (AUTO || state.auto) return autopilot();
   const up = keys.KeyW || keys.ArrowUp;
   const down = keys.KeyS || keys.ArrowDown;
   let steer = (keys.KeyA || keys.ArrowLeft ? -1 : 0) + (keys.KeyD || keys.ArrowRight ? 1 : 0);
@@ -380,8 +380,12 @@ document.body.appendChild(hud);
 const hg = hud.getContext('2d');
 
 function resize() {
+  // Live software-GL keeps the light pipeline; staged frames and real GPUs
+  // keep full resolution. (Previously this reset pixelRatio to devicePixelRatio,
+  // silently defeating the software-GL pipeline and timing out captures.)
+  const ratio = SOFTWARE_GL && !FRAME_MODE ? 0.35 : Math.min(devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(ratio);
   renderer.setSize(innerWidth, innerHeight);
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   hud.width = innerWidth; hud.height = innerHeight;
@@ -644,7 +648,7 @@ function loop(now, manual = false) {
     // Adaptive quality: on slow GPUs drop resolution + shadows to hold frame rate.
     if (!state.qualityDropped && performance.now() - t0 > 90) {
       state.qualityDropped = true;
-      renderer.setPixelRatio(0.6);
+      renderer.setPixelRatio(SOFTWARE_GL ? 0.3 : 0.6);
       sun.castShadow = false;
     }
     drawHud();
