@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>VOLCANO GP — 12 karts, 3 laps, 14 crates</title>
+<title>VOLCANO GP — 12 karts, 3 laps, 14 crates, 3 drift tiers</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #1a120c; }
   #app, #app canvas { position: fixed; inset: 0; display: block; }
@@ -13,8 +13,8 @@
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
 <body>
-<div id="app" aria-label="VOLCANO GP kart racer: drive with WASD or arrow keys, click or press Space to use an item"></div>
-<p id="status" role="status" aria-live="polite">VOLCANO GP. Twelve karts, three laps, fourteen item crates. Press Enter to race.</p>
+<div id="app" aria-label="VOLCANO GP kart racer: drive with WASD or arrow keys, hold Shift to drift, click or press Space to use an item"></div>
+<p id="status" role="status" aria-live="polite">VOLCANO GP. Twelve karts, three laps, fourteen item crates, three drift tiers. Press Enter to race.</p>
 <script type="module" src="./src/game.js"></script>
 </body>
 </html>
