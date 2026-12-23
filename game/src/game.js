@@ -95,7 +95,7 @@ function scatterSparks(dir) {
 // staged win frame). Gold cup on a plinth, big enough to read at thumbnail size.
 const trophy = new THREE.Group();
 {
-  const gold = new THREE.MeshStandardMaterial({ color: 0xf2b821, roughness: 0.28, metalness: 0.85 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xf2b821, roughness: 0.24, metalness: 0.85, emissive: 0x5a3200, emissiveIntensity: 0.45 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x2a1c10, roughness: 0.6 });
   const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.42, 1.25, 20), gold);
   cup.position.y = 2.15; trophy.add(cup);
@@ -118,17 +118,24 @@ trophy.visible = false;
 scene.add(trophy);
 
 // Confetti burst over the finish: deterministic scatter, vertex colours.
-const CONF_N = 420;
+const CONF_N = 105;   // V2: 75% fewer than the old 420-piece square storm
 const confPos = new Float32Array(CONF_N * 3);
 const confCol = new Float32Array(CONF_N * 3);
 {
   let seed = 4242;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const palette = [[1, 0.82, 0.25], [1, 0.35, 0.3], [0.3, 0.75, 1], [0.45, 1, 0.6], [1, 0.55, 0.85], [1, 1, 1]];
+  const palette = [[1, 0.82, 0.25], [1, 0.95, 0.75], [1, 0.62, 0.2], [1, 1, 1]];
   for (let i = 0; i < CONF_N; i++) {
-    confPos[i * 3] = (rnd() - 0.5) * 26;
-    confPos[i * 3 + 1] = 0.6 + rnd() * 11;
-    confPos[i * 3 + 2] = (rnd() - 0.5) * 26;
+    // Edge-only scatter: pieces hug the gantry sides/top so the centre
+    // (hero #7 face + trophy) stays 100% clean at thumbnail size.
+    if (i % 10 < 7) {           // side columns
+      confPos[i * 3] = (i % 2 ? 1 : -1) * (7.2 + rnd() * 5.6);
+      confPos[i * 3 + 1] = 0.8 + rnd() * 9.4;
+    } else {                    // top fringe above the FINISH beam
+      confPos[i * 3] = (rnd() - 0.5) * 24;
+      confPos[i * 3 + 1] = 8.8 + rnd() * 2.8;
+    }
+    confPos[i * 3 + 2] = (rnd() - 0.5) * 18;
     const c = palette[i % palette.length];
     confCol.set(c, i * 3);
   }
@@ -136,9 +143,22 @@ const confCol = new Float32Array(CONF_N * 3);
 const confGeo = new THREE.BufferGeometry();
 confGeo.setAttribute('position', new THREE.BufferAttribute(confPos, 3));
 confGeo.setAttribute('color', new THREE.BufferAttribute(confCol, 3));
+const confTex = (() => {   // soft round paper fleck, never a hard square
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(16, 16, 1, 16, 16, 15);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.55, 'rgba(255,255,255,0.9)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
+})();
 const confetti = new THREE.Points(confGeo, new THREE.PointsMaterial({
-  size: 0.42, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false,
+  size: 0.2, map: confTex, vertexColors: true, transparent: true, opacity: 0.95,
+  depthWrite: false, alphaTest: 0.02,
 }));
+// Warm gold rim light for the P1 moment: trophy edge + hero helmet read at 300px.
+const trophyRim = new THREE.PointLight(0xffb84d, 0, 34, 1.8);
+scene.add(trophyRim);
 confetti.visible = false;
 confetti.frustumCulled = false;
 scene.add(confetti);
@@ -179,7 +199,7 @@ function resetRace() {
   for (const c of crates) { c.active = true; c.mesh.visible = c.halo.visible = c.ring.visible = true; }
   state.time = 0; state.item = null; state.boostUntil = 0;
   state.driftScore = 0; state.drifting = false; state.driftTime = 0; state.driftTier = 0;
-  sparks.visible = false; trophy.visible = false; confetti.visible = false;
+  sparks.visible = false; trophy.visible = false; confetti.visible = false; trophyRim.intensity = 0;
   state.bestLap = 0; state.lapStart = 0; state.lap = 1;
   state.result = null; state.banner = ''; state.message = '';
   state.startS = gridSlot(6).s;
@@ -219,6 +239,16 @@ function updateStandings() {
 }
 
 function inAsh(t) { return t >= ASH_ZONE[0] && t <= ASH_ZONE[1]; }
+
+// Slipstream: tucked 4-22 m behind a rival within 2.2 m of lane, top speed
+// rises 9%. The HUD DRAFT +9% line is shown only while this returns true.
+function drafting() {
+  for (const r of rivals) {
+    const d = r.s - player.s;
+    if (d > 4 && d < 22 && Math.abs(r.lane - player.lane) < 2.2) return true;
+  }
+  return false;
+}
 
 // ---------- input ----------
 const keys = {};
@@ -337,7 +367,7 @@ function stepPlayer(dt, input) {
   const grip = ash ? 0.82 : 1;
   const boosting = state.time < state.boostUntil;
   const offTrack = Math.abs(player.lane) > 5.1;
-  let top = boosting ? 64 : 54;
+  let top = (boosting ? 64 : 54) * (drafting() ? 1.09 : 1);   // slipstream +9%
   if (offTrack) top = Math.min(top, 30);
   if (input.throttle) player.speed += (boosting ? 30 : 24) * dt * (1 - player.speed / (top * 1.25));
   else player.speed -= 9 * dt;
@@ -489,6 +519,10 @@ function celebrate() {
   const mid = p.clone().addScaledVector(n, player.lane);
   confetti.position.set(mid.x, 0, mid.z);
   confetti.visible = true;
+  // Gold rim from behind-above the trophy so cup + helmet edges catch fire.
+  const rimPos = side.clone().addScaledVector(tan, -5.5).addScaledVector(n, 2.5);
+  trophyRim.position.set(rimPos.x, 6.4, rimPos.z);
+  trophyRim.intensity = 90;
 }
 
 function fmtTime(sec) {
@@ -542,8 +576,10 @@ function drawHud() {
   const sx = hud.width / 1280, sy = hud.height / 800;
   hg.setTransform(sx, 0, 0, sy, 0, 0);
   hg.clearRect(0, 0, 1280, 800);
-  // Staged dossier frames use a compact HUD (shotlist hard gate: HUD boxes
-  // <= ~15% of frame, never covering hero/landmark); live HUD keeps v6 size.
+  // V2 CHAMPION PASS staged HUD: total box area <=10% of the 1280x800 frame
+  // (lap/clock chip + banner + minimap + speed + drift poster, measured in
+  // the report). No footer strip, banner hugs the top edge so the volcano
+  // peak and the START / FINISH beam are never covered. Live HUD unchanged.
   const st = Boolean(FRAME);
   const panel = (x, y, w, h) => {
     hg.fillStyle = 'rgba(10,12,20,0.62)';
@@ -551,43 +587,72 @@ function drawHud() {
     hg.strokeStyle = 'rgba(255,255,255,0.25)'; hg.lineWidth = 1.5; hg.stroke();
   };
   hg.textBaseline = 'middle'; hg.textAlign = 'left';
-  // lap + position
-  if (st) panel(16, 14, 202, 50); else panel(18, 16, 286, 64);
-  hg.fillStyle = '#fff'; hg.font = st ? '800 25px Arial' : '800 30px Arial';
-  hg.fillText(`LAP ${state.lap}/${LAPS}`, 30, st ? 33 : 40);
-  hg.fillStyle = '#ffd34d'; hg.fillText(`P${state.position}`, st ? 136 : 168, st ? 33 : 40);
-  hg.fillStyle = 'rgba(255,255,255,0.75)'; hg.font = st ? '700 13px Arial' : '700 17px Arial';
-  hg.fillText(`OF ${KARTS} KARTS`, st ? 136 : 168, st ? 54 : 66);
-  hg.fillText('VOLCANO GP', 30, st ? 54 : 66);
-  // clock + gaps
-  if (st) panel(498, 14, 284, 50); else panel(452, 16, 376, 64);
-  hg.fillStyle = '#fff'; hg.font = st ? '800 25px Arial' : '800 30px Arial'; hg.textAlign = 'center';
-  hg.fillText(fmtTime(state.time), 640, st ? 33 : 40);
-  hg.fillStyle = '#7dff9a'; hg.font = st ? '800 16px Arial' : '800 19px Arial';
-  const gapText = state.position === 1
-    ? `LEADING · ▼ +${state.gapBehind.toFixed(1)}`
-    : `▲ RIVAL +${state.gapAhead.toFixed(1)}   ▼ +${state.gapBehind.toFixed(1)}`;
-  hg.fillText(gapText, 640, st ? 54 : 66);
-  // drift + grip; staged title/duel frames promote it to one giant
-  // consequence number, readable at thumbnail size, clear of the hero.
   const ash = inAsh(wrapT(player.s));
+  if (st) {
+    // One compact chip: lap, position, clock, gap. No centre clock panel
+    // fighting the banner.
+    panel(14, 12, 232, 52);
+    hg.fillStyle = '#fff'; hg.font = '800 24px Arial';
+    hg.fillText(`LAP ${state.lap}/${LAPS}`, 28, 30);
+    hg.fillStyle = '#ffd34d'; hg.fillText(`P${state.position}`, 128, 30);
+    hg.fillStyle = 'rgba(255,255,255,0.8)'; hg.font = '700 14px Arial';
+    hg.fillText(`OF ${KARTS}`, 176, 31);
+    hg.fillStyle = '#7dff9a'; hg.font = '800 16px Arial';
+    const gapText = state.position === 1
+      ? `${fmtTime(state.time)} · LEADING ▼ +${state.gapBehind.toFixed(1)}`
+      : `${fmtTime(state.time)} · ▲ +${state.gapAhead.toFixed(1)} ▼ +${state.gapBehind.toFixed(1)}`;
+    hg.fillText(gapText, 28, 52);
+  } else {
+    panel(18, 16, 286, 64);
+    hg.fillStyle = '#fff'; hg.font = '800 30px Arial';
+    hg.fillText(`LAP ${state.lap}/${LAPS}`, 30, 40);
+    hg.fillStyle = '#ffd34d'; hg.fillText(`P${state.position}`, 168, 40);
+    hg.fillStyle = 'rgba(255,255,255,0.75)'; hg.font = '700 17px Arial';
+    hg.fillText(`OF ${KARTS} KARTS`, 168, 66);
+    hg.fillText('VOLCANO GP', 30, 66);
+    panel(452, 16, 376, 64);
+    hg.fillStyle = '#fff'; hg.font = '800 30px Arial'; hg.textAlign = 'center';
+    hg.fillText(fmtTime(state.time), 640, 40);
+    hg.fillStyle = '#7dff9a'; hg.font = '800 19px Arial';
+    const gapText = state.position === 1
+      ? `LEADING · ▼ +${state.gapBehind.toFixed(1)}`
+      : `▲ RIVAL +${state.gapAhead.toFixed(1)}   ▼ +${state.gapBehind.toFixed(1)}`;
+    hg.fillText(gapText, 640, 66);
+    hg.textAlign = 'left';
+  }
+  // Drift consequence number: staged title/duel keep it as a poster, 40%
+  // smaller than V1 (72px -> 43px), >=24px clear of the left/bottom edges,
+  // with a per-shot state line that is true of the staged race state.
   const poster = FRAME === 'title' || FRAME === 'start' || FRAME === 'duel' || FRAME === 'play';
   if (poster) {
     hg.textAlign = 'left';
-    hg.font = '900 72px Arial';
-    hg.lineWidth = 8; hg.strokeStyle = 'rgba(8,10,18,0.85)';
+    hg.font = '900 43px Arial';
+    hg.lineWidth = 6; hg.strokeStyle = 'rgba(8,10,18,0.85)';
     const big = `DRIFT +${state.driftScore}`;
-    hg.strokeText(big, 28, 620);
-    hg.fillStyle = '#ffd34d'; hg.fillText(big, 28, 620);
-    hg.font = '900 30px Arial'; hg.lineWidth = 6;
-    const sub = ash ? 'ASH GRIP −18%' : 'GRIP 100% · ASH −18% AHEAD';
-    hg.strokeText(sub, 32, 664);
-    hg.fillStyle = '#ffb36b'; hg.fillText(sub, 32, 666);
+    hg.strokeText(big, 32, 706);
+    hg.fillStyle = '#ffd34d'; hg.fillText(big, 32, 706);
+    hg.font = '900 21px Arial'; hg.lineWidth = 5;
+    // Shot 1: ash zone is ahead on this lap (grip -18% there, real system).
+    // Shot 2: hero is inside #11's slipstream, draft +9% is live physics.
+    const sub = (FRAME === 'duel' || FRAME === 'play')
+      ? (drafting() ? 'DRAFT +9%' : 'GRIP 100%')
+      : (ash ? 'ASH −18%' : 'ASH −18% AHEAD');
+    hg.strokeText(sub, 34, 740);
+    hg.fillStyle = '#ffb36b'; hg.fillText(sub, 34, 740);
+  } else if (st) {
+    // Win/loss state chip, bottom-left: shot 3 final lap, shot 4 best lap.
+    panel(14, 724, 252, 46);
+    hg.fillStyle = '#ffb36b'; hg.font = '800 20px Arial';
+    const chip = FRAME === 'loss'
+      ? `BEST ${fmtTime(state.bestLap)} · DRIFT +${state.driftScore}`
+      : `FINAL LAP · DRIFT +${state.driftScore}`;
+    hg.fillText(chip, 28, 748);
   } else {
-    if (st) panel(450, 74, 380, 36); else panel(412, 92, 456, 44);
-    hg.fillStyle = '#ffb36b'; hg.font = st ? '800 19px Arial' : '800 22px Arial';
+    panel(412, 92, 456, 44);
+    hg.textAlign = 'center';
+    hg.fillStyle = '#ffb36b'; hg.font = '800 22px Arial';
     const tierText = state.drifting ? `DRIFT TIER ${state.driftTier}/3` : 'SHIFT = DRIFT';
-    hg.fillText(`DRIFT +${state.driftScore} · ${tierText} · ${ash ? 'ASH −18%' : 'GRIP 100%'}`, 640, st ? 93 : 115);
+    hg.fillText(`DRIFT +${state.driftScore} · ${tierText} · ${ash ? 'ASH −18%' : 'GRIP 100%'}`, 640, 115);
     if (state.drifting) {   // tier pips in spark colours
       const cols = ['#4dc3ff', '#ff8a1e', '#ffd23e'];
       for (let i = 0; i < 3; i++) {
@@ -595,46 +660,55 @@ function drawHud() {
         hg.beginPath(); hg.arc(596 + i * 44, 152, 11, 0, 7); hg.fill();
       }
     }
+    hg.textAlign = 'left';
   }
-  hg.textAlign = 'left';
   // minimap with live dots (compact on staged frames)
-  const mm = st ? { x: 1144, y: 14, w: 120, h: 94 } : { x: 1062, y: 16, w: 200, h: 150 };
+  const mm = st ? { x: 1158, y: 12, w: 108, h: 84 } : { x: 1062, y: 16, w: 200, h: 150 };
   panel(mm.x, mm.y, mm.w, mm.h);
   const pts = [];
   for (let i = 0; i <= 80; i++) pts.push(curve.getPoint(i / 80));
   let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
   for (const p of pts) { mnx = Math.min(mnx, p.x); mxx = Math.max(mxx, p.x); mnz = Math.min(mnz, p.z); mxz = Math.max(mxz, p.z); }
-  const mx = (p) => mm.x + 14 + (p.x - mnx) / (mxx - mnx) * (mm.w - 28);
-  const mz = (p) => mm.y + 14 + (p.z - mnz) / (mxz - mnz) * (mm.h - 36);
-  hg.strokeStyle = 'rgba(255,255,255,0.85)'; hg.lineWidth = st ? 4 : 5; hg.lineJoin = 'round';
+  const mx = (p) => mm.x + 12 + (p.x - mnx) / (mxx - mnx) * (mm.w - 24);
+  const mz = (p) => mm.y + 12 + (p.z - mnz) / (mxz - mnz) * (mm.h - 32);
+  hg.strokeStyle = 'rgba(255,255,255,0.85)'; hg.lineWidth = st ? 3.5 : 5; hg.lineJoin = 'round';
   hg.beginPath();
   pts.forEach((p, i) => i ? hg.lineTo(mx(p), mz(p)) : hg.moveTo(mx(p), mz(p)));
   hg.closePath(); hg.stroke();
   for (const r of rivals) {
     const p = curve.getPoint(wrapT(r.s));
-    hg.fillStyle = '#ff5252'; hg.beginPath(); hg.arc(mx(p), mz(p), st ? 3 : 4, 0, 7); hg.fill();
+    hg.fillStyle = '#ff5252'; hg.beginPath(); hg.arc(mx(p), mz(p), st ? 2.6 : 4, 0, 7); hg.fill();
   }
   const pp = curve.getPoint(wrapT(player.s));
-  hg.fillStyle = '#ffd34d'; hg.beginPath(); hg.arc(mx(pp), mz(pp), st ? 5 : 7, 0, 7); hg.fill();
-  hg.fillStyle = 'rgba(255,255,255,0.8)'; hg.font = st ? '700 11px Arial' : '700 15px Arial';
-  hg.fillText('VOLCANO CIRCUIT', mm.x + 14, mm.y + mm.h - 11);
-  // speed + item
-  if (st) panel(1096, 700, 168, 78); else panel(1030, 676, 232, 106);
-  hg.fillStyle = '#fff'; hg.font = st ? '800 48px Arial' : '800 64px Arial';
-  hg.fillText(String(Math.max(0, Math.round(player.speed * 3.6))), st ? 1114 : 1052, st ? 732 : 722);
-  hg.fillStyle = '#ffd34d'; hg.font = st ? '800 17px Arial' : '800 22px Arial';
-  hg.fillText('KM/H', st ? 1204 : 1180, st ? 720 : 706);
-  hg.fillStyle = state.item ? '#7dff9a' : 'rgba(255,255,255,0.8)'; hg.font = st ? '700 15px Arial' : '700 19px Arial';
-  hg.fillText(state.item ? `ITEM: ${state.item}` : 'ITEM: —', st ? 1114 : 1052, st ? 762 : 762);
-  if (state.time < player.shieldUntil) {
-    hg.fillStyle = '#7dd8ff'; hg.fillText('SHIELD', st ? 1196 : 1160, 762);
+  hg.fillStyle = '#ffd34d'; hg.beginPath(); hg.arc(mx(pp), mz(pp), st ? 4.5 : 7, 0, 7); hg.fill();
+  hg.fillStyle = 'rgba(255,255,255,0.8)'; hg.font = st ? '700 10px Arial' : '700 15px Arial';
+  hg.fillText('VOLCANO CIRCUIT', mm.x + 12, mm.y + mm.h - 10);
+  // speed + item; staged finish frames read FINISHED, never a fake 180 KM/H
+  if (st) panel(1118, 712, 148, 64); else panel(1030, 676, 232, 106);
+  const finishedShot = FRAME === 'win' || FRAME === 'end' || FRAME === 'loss';
+  if (finishedShot) {
+    hg.fillStyle = '#7dff9a'; hg.font = '900 25px Arial';
+    hg.fillText('FINISHED', 1132, 736);
+  } else {
+    hg.fillStyle = '#fff'; hg.font = st ? '800 40px Arial' : '800 64px Arial';
+    hg.fillText(String(Math.max(0, Math.round(player.speed * 3.6))), st ? 1132 : 1052, st ? 738 : 722);
+    hg.fillStyle = '#ffd34d'; hg.font = st ? '800 15px Arial' : '800 22px Arial';
+    hg.fillText('KM/H', st ? 1216 : 1180, st ? 728 : 706);
   }
-  // quantified depth strip
-  if (st) panel(16, 734, 502, 42); else panel(18, 724, 618, 58);
-  hg.fillStyle = '#fff'; hg.font = st ? '800 16.5px Arial' : '800 20px Arial';
-  hg.fillText('12 KARTS · 3 LAPS · 14 CRATES · 3 ITEMS · 3 DRIFT TIERS', st ? 30 : 36, st ? 756 : 754);
-  // transient message
-  if (state.message && state.time < state.messageUntil) {
+  hg.fillStyle = state.item ? '#7dff9a' : 'rgba(255,255,255,0.8)'; hg.font = st ? '700 14px Arial' : '700 19px Arial';
+  hg.fillText(state.item ? `ITEM: ${state.item}` : 'ITEM: —', st ? 1132 : 1052, st ? 762 : 762);
+  if (state.time < player.shieldUntil) {
+    hg.fillStyle = '#7dd8ff'; hg.fillText('SHIELD', st ? 1204 : 1160, 762);
+  }
+  // Quantified depth strip: live HUD only. V2 staged frames carry the
+  // numbers in the banner sub instead of a footer strip on every shot.
+  if (!st) {
+    panel(18, 724, 618, 58);
+    hg.fillStyle = '#fff'; hg.font = '800 20px Arial';
+    hg.fillText('12 KARTS · 3 LAPS · 14 CRATES · 3 ITEMS · 3 DRIFT TIERS', 36, 754);
+  }
+  // transient message (live only; staged frames stay clean)
+  if (!st && state.message && state.time < state.messageUntil) {
     hg.textAlign = 'center';
     hg.fillStyle = 'rgba(8,10,18,0.6)';
     hg.beginPath(); hg.roundRect(440, 596, 400, 46, 12); hg.fill();
@@ -643,22 +717,23 @@ function drawHud() {
     hg.textAlign = 'left';
   }
   if (state.banner && state.time < state.bannerUntil) {
-    banner(state.banner, state.bannerSub, '#ffd34d', FRAME ? 74 : 126);
+    banner(state.banner, state.bannerSub, '#ffd34d', FRAME ? 12 : 126);
   }
 }
 
 function banner(big, sub, col, top = 126) {
-  // Staged frames: narrower/shorter banner so the landmark stays uncovered.
+  // V2 staged banner: ~35% smaller than V1 (540x82 -> 352x54, 46px -> 30px)
+  // and pinned to the top edge, clear of peak and gantry beam.
   const st = Boolean(FRAME);
-  const w = st ? 540 : 700, h = st ? 82 : 108;
+  const w = st ? 352 : 700, h = st ? 54 : 108;
   hg.textAlign = 'center'; hg.textBaseline = 'middle';
   hg.fillStyle = 'rgba(8,10,18,0.55)';
-  hg.beginPath(); hg.roundRect(640 - w / 2, top, w, h, 16); hg.fill();
-  hg.strokeStyle = col; hg.lineWidth = 3; hg.stroke();
-  hg.fillStyle = col; hg.font = st ? '900 46px Arial' : '900 60px Arial';
-  hg.fillText(big, 640, top + (st ? 32 : 42));
-  hg.fillStyle = '#ffffff'; hg.font = st ? '800 20px Arial' : '800 25px Arial';
-  hg.fillText(sub, 640, top + (st ? 64 : 86));
+  hg.beginPath(); hg.roundRect(640 - w / 2, top, w, h, 14); hg.fill();
+  hg.strokeStyle = col; hg.lineWidth = st ? 2.5 : 3; hg.stroke();
+  hg.fillStyle = col; hg.font = st ? '900 30px Arial' : '900 60px Arial';
+  hg.fillText(big, 640, top + (st ? 21 : 42));
+  hg.fillStyle = '#ffffff'; hg.font = st ? '800 13.5px Arial' : '800 25px Arial';
+  hg.fillText(sub, 640, top + (st ? 42 : 86));
   hg.textAlign = 'left';
 }
 
@@ -682,15 +757,16 @@ function drawOverlays() {
       win ? 'P1 · YOU WIN' : `P${state.result.position} · ${state.result.position === 2 ? 'SO CLOSE' : 'FINISH'}`,
       `TIME ${fmtTime(state.result.time)} · BEST LAP ${fmtTime(state.bestLap)} · DRIFT +${state.driftScore}`,
       win ? '#ffd34d' : '#ff8a8a',
-      FRAME ? 118 : 126
+      FRAME ? 12 : 126
     );
-    hg.textAlign = 'center';
-    hg.fillStyle = 'rgba(8,10,18,0.62)';
-    if (FRAME) { hg.beginPath(); hg.roundRect(470, 676, 340, 42, 14); hg.fill(); }
-    else { hg.beginPath(); hg.roundRect(440, 640, 400, 52, 14); hg.fill(); }
-    hg.fillStyle = '#fff'; hg.font = FRAME ? '800 20px Arial' : '800 24px Arial';
-    hg.fillText('CLICK OR R TO RACE AGAIN', 640, FRAME ? 698 : 667);
-    hg.textAlign = 'left';
+    if (!FRAME) {   // staged dossier frames: no click prompt eating the frame
+      hg.textAlign = 'center';
+      hg.fillStyle = 'rgba(8,10,18,0.62)';
+      hg.beginPath(); hg.roundRect(440, 640, 400, 52, 14); hg.fill();
+      hg.fillStyle = '#fff'; hg.font = '800 24px Arial';
+      hg.fillText('CLICK OR R TO RACE AGAIN', 640, 667);
+      hg.textAlign = 'left';
+    }
   }
 }
 
@@ -819,7 +895,7 @@ function stageFrame(frame) {
     // SHOT 03 WORLD VISTA: high wide elevated — the whole S-curve unrolls
     // foreground to horizon through aerial haze, #3 already across under the
     // gantry, hero chasing below with the gap readable from above.
-    state.time = 22.4; state.lap = 3; state.driftScore = 790; state.bestLap = 7.1;
+    state.time = 22.4; state.lap = 3; state.driftScore = 790; state.bestLap = 6.9;
     rivals[0].s = state.finishS + 17; rivals[0].lane = -1.6; rivals[0].speed = 49;
     rivals[0].mesh.scale.setScalar(1.6);
     player.s = state.finishS - 36; player.lane = 2.2; player.speed = 51;
@@ -865,7 +941,7 @@ function loop(now, manual = false) {
     renderer.render(scene, camera);
     drawHud();
     if (FRAME === 'title' || FRAME === 'start') {
-      banner('VOLCANO GP', '12 KARTS · 3 LAPS · 14 CRATES · 3 DRIFT TIERS', '#ffd34d', 74);
+      banner('VOLCANO GP', '12 KARTS · 3 LAPS · 14 CRATES · 3 DRIFT TIERS', '#ffd34d', 12);
     }
     if (state.mode === 'finished') drawOverlays();
     return;
@@ -947,7 +1023,7 @@ if (FRAME) {
   // Staged dossier frame: one render of the frozen state, no animation loop.
   renderer.render(scene, camera);
   drawHud();
-  if (FRAME === 'title' || FRAME === 'start') banner('VOLCANO GP', '12 KARTS · 3 LAPS · 14 CRATES · 3 DRIFT TIERS', '#ffd34d', 74);
+  if (FRAME === 'title' || FRAME === 'start') banner('VOLCANO GP', '12 KARTS · 3 LAPS · 14 CRATES · 3 DRIFT TIERS', '#ffd34d', 12);
   if (state.mode === 'finished') drawOverlays();
   window.__frameReady = true;
   window.__shotReady = true;
