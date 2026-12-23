@@ -1,4 +1,4 @@
-# VOLCANO GP — 12 karts, 3 laps, 14 crates, 3 items
+# VOLCANO GP — 12 karts, 3 laps, 14 crates, 3 drift tiers
 
 [![make.fun · best-kart-racer-game-20261222-1600](https://make.fun/badge/best-kart-racer-game-20261222-1600.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
 [![rank](https://make.fun/badge/best-kart-racer-game-20261222-1600/robiyal/best-kart-racer-game-20261222-1600-entry/rank.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
@@ -18,6 +18,9 @@ node serve.ts        # http://localhost:8080
 ```
 
 - **WASD / arrow keys** — drive and steer (mouse position also steers)
+- **Hold Shift while steering** — drift: the kart slides sideways, wheel sparks
+  climb **3 tiers** (blue → orange → gold), and releasing fires a mini-turbo
+  sized by the tier reached (0.7s / 1.3s / 2.0s)
 - **Click / Space** — use the held item
 - **Enter / click** — start from the title; **R** — race again
 
@@ -31,10 +34,14 @@ node serve.ts        # http://localhost:8080
 - **14 item crates** in three rows. Drive through one to roll an item, weighted by
   position (further back, more TURBO): **TURBO** boost, **MAGMA** slows the rival
   ahead, **SHIELD** blocks bumps and magma for six seconds. Crates respawn.
+- **3 drift tiers**: hold Shift in a fast corner to slide; sparks turn blue,
+  orange, then gold the longer you hold it, drift points scale with the tier,
+  and letting go pays a mini-turbo. Scrubbing too slow ends the drift unpaid.
 - **Ash zone**: on the ash-covered straight grip is −18% (steering bites less) and
   drift points accrue at double rate. Drift score, speed in KM/H, race clock and
   the minimap dots are all simulated, never staged.
-- Win and loss finish screens with final position, time, best lap and drift total.
+- Win screen with trophy and confetti at the gantry; loss screen shows the rival
+  already across the line. Both carry final position, time, best lap, drift total.
 
 ## Structure
 
